@@ -641,7 +641,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: 90a72bf60382e05d4054354d16ebd2c86afff72a
+          ref: ea539e48105ec315fcd922f860f35bd0a688f645
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -674,6 +674,10 @@ jobs:
             target=(--wasm build/runtime/micropython.mjs --runtime "$RUNTIME")
           fi
           python tools/pe-headless/test_runtime_report.py
+          if [ "$RUNTIME" != native ]; then
+            node tools/pe-headless/test_asset_dirs.mjs
+            python tools/pe-headless/test_asset_runtime.py "${target[@]}" --variant "$VARIANT"
+          fi
           python tools/pe-headless/runtime_report.py "${target[@]}" --variant "$VARIANT" --script tools/pe-headless/fixtures/runtime_smoke.py --out build/smoke
           python tools/pe-headless/profile_matrix.py "${target[@]}" --variant "$VARIANT" \
             --original tools/pe-headless/fixtures/raytracer_baseline.py --optimized render_raytracer.py --out build/raytracer
@@ -697,7 +701,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: 90a72bf60382e05d4054354d16ebd2c86afff72a
+          ref: ea539e48105ec315fcd922f860f35bd0a688f645
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -782,7 +786,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: 90a72bf60382e05d4054354d16ebd2c86afff72a
+          ref: ea539e48105ec315fcd922f860f35bd0a688f645
           path: misc
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -795,7 +799,7 @@ jobs:
           path: parity
       - name: Assemble six binary packages and checksum manifest
         env:
-          MISC_SHA: 90a72bf60382e05d4054354d16ebd2c86afff72a
+          MISC_SHA: ea539e48105ec315fcd922f860f35bd0a688f645
         run: |
           python3 - <<'PY'
           import hashlib, json, os, shutil, zipfile
