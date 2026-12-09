@@ -41,7 +41,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: TheRainbowPhoenix/pythonextra-template
-          ref: master
+          # Keep the published typing contract reproducible as well.
+          ref: aa284a7f73190d1cc400b5fe30863bc34a25ecb1
           path: typing-reference
           persist-credentials: false
 
@@ -97,7 +98,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: feature/pe-headless-devtools
+          # Pin the examples and integration harness from the last green run.
+          ref: 02136cf3b9db18052bd3d048a462fc841e932632
           path: misc-examples
           persist-credentials: false
 
@@ -105,7 +107,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: mergmann/spu-tools
-          ref: main
+          # Last green integration run uses EXEC (0x1003). Newer main defaults
+          # to GEXEC (0x1005), which the headless server does not implement.
+          # Update this pin alongside the server protocol and integration tests.
+          ref: 9719b7322a8ec01f70cb89e0c800b1f1826d26ec
           path: spu-tools
           persist-credentials: false
 
