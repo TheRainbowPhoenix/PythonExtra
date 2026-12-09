@@ -80,6 +80,19 @@ jobs:
           ports/unix/build-fxcp_headless/micropython -c
           "import gint; gint.trace_reset(); assert gint.dwindow_get() == (0,0,320,528); gint.trace_keys(gint.KEY_LEFT); assert gint.keypressed(gint.KEY_LEFT); gint.cleareventflips(); assert not gint.keypressed(gint.KEY_LEFT); gint.trace_keys(0); assert gint.keyreleased(gint.KEY_LEFT); old=gint.dwindow_set(0,0,4,4); gint.dpixel(8,8,0); gint.dpixel(2,2,0); assert gint.trace_stats()[-1] == 1; assert gint.dwindow_set(*old) == (0,0,4,4)"
 
+      - name: Package Linux executable (preserve executable mode)
+        run: |
+          mkdir -p build
+          tar -czf build/PythonExtra-fxcp-headless-linux-i386.tar.gz -C ports/unix/build-fxcp_headless micropython
+
+      - name: Upload Linux executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PythonExtra-fxcp-headless-linux-i386
+          path: build/PythonExtra-fxcp-headless-linux-i386.tar.gz
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Checkout MiscPythonExtra samples
         uses: actions/checkout@v4
         with:
@@ -171,11 +184,3 @@ jobs:
           name: PythonExtra-fxcp-headless-compatibility
           path: build/fxcp-headless-probe.json
           if-no-files-found: ignore
-
-      - name: Upload Linux executable
-        uses: actions/upload-artifact@v4
-        with:
-          name: PythonExtra-fxcp-headless-linux-i386
-          path: ports/unix/build-fxcp_headless/micropython
-          if-no-files-found: error
-          retention-days: 30
