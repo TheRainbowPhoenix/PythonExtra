@@ -37,7 +37,7 @@ static void pe_graphics_end(uint64_t start, unsigned method, const char *label) 
     const mp_code_state_t *frame = MP_STATE_THREAD(current_code_state);
     for (unsigned i = 0; frame && i < 2 && used < sizeof(detail) - 2;
          ++i, frame = frame->prev_state) {
-        if (!frame->fun_bc || !frame->fun_bc->rc) { continue; }
+        if (!frame->fun_bc || !frame->fun_bc->rc || !frame->ip) { continue; }
         const mp_raw_code_t *rc = frame->fun_bc->rc;
         const char *file = qstr_str(MP_CODE_QSTR_MAP(frame->fun_bc->context, 0));
         const char *function = qstr_str(MP_CODE_QSTR_MAP(

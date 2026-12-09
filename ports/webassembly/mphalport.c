@@ -27,6 +27,12 @@
 #include <unistd.h>
 #include "py/mphal.h"
 #include "library.h"
+#if defined(PE_HOST_INSTRUMENT) || defined(PE_WASM_HEADLESS)
+#include <emscripten.h>
+#endif
+#ifdef PE_HOST_INSTRUMENT
+#include "pe_host.h"
+#endif
 
 static void stderr_print_strn(void *env, const char *str, size_t len) {
     (void)env;
@@ -40,22 +46,38 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
 }
 
 void mp_hal_delay_ms(mp_uint_t ms) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {pe_delay_us((uint64_t)ms*1000);return;}
+#endif
     uint32_t start = mp_hal_ticks_ms();
     while (mp_hal_ticks_ms() - start < ms) {
     }
 }
 
 void mp_hal_delay_us(mp_uint_t us) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {pe_delay_us(us);return;}
+#endif
     uint32_t start = mp_hal_ticks_us();
     while (mp_hal_ticks_us() - start < us) {
     }
 }
 
 mp_uint_t mp_hal_ticks_us(void) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {return pe_clock_us();}
+#endif
+    #if defined(PE_HOST_INSTRUMENT) || defined(PE_WASM_HEADLESS)
+    return (mp_uint_t)(uint64_t)(emscripten_get_now()*1000.0);
+    #else
     return mp_js_ticks_ms() * 1000;
+    #endif
 }
 
 mp_uint_t mp_hal_ticks_ms(void) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {return pe_clock_us()/1000;}
+#endif
     return mp_js_ticks_ms();
 }
 

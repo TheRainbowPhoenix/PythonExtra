@@ -3,6 +3,9 @@
 #include "py/gc.h"
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#include <time.h>
 #else
 #include <errno.h>
 #include <fcntl.h>
@@ -30,12 +33,59 @@ static uint64_t virtual_us, epoch_ms, pixels;
 static bool initialized;
 static unsigned checks;
 static void service(void);
+#ifdef __EMSCRIPTEN__
+/* Same PEI1 ABI, private WASM linear memory rather than OS mmap. A finite
+ * capture drains the rings to MEMFS before overflow. No host threads,
+ * named events or blocking checkpoint handshakes are required. */
+static uint32_t wasm_mapping[PE_MAP_SIZE/4];
+static FILE *wasm_graphics, *wasm_storage, *wasm_frames;
+static unsigned wasm_frame_count, wasm_capture_error;
+static void wasm_drain(bool storage) {
+    FILE *f=storage?wasm_storage:wasm_graphics;
+    unsigned capacity=storage?512:1024, offset=storage?664000:400000;
+    volatile uint32_t *ctrl=(volatile uint32_t *)((char *)mapping+(storage?1240:1024));
+    if(!f) {return;}
+    while(ctrl[1]!=ctrl[0]) {
+        unsigned i=ctrl[1]%capacity;
+        if(fwrite((char *)mapping+offset+i*256,256,1,f)!=1) {wasm_capture_error=1;}
+        ctrl[1]++;
+    }
+}
+EMSCRIPTEN_KEEPALIVE int pe_wasm_configure(int capture) {
+    pe_init();
+    if(mapping) {return -1;} // one capture per fresh VM
+    if(!capture) {return 0;}
+    wasm_graphics=fopen("/pe-events.bin","wb");
+    wasm_storage=fopen("/pe-storage.bin","wb");
+    wasm_frames=fopen("/pe-frames.rgb565","wb");
+    if(!wasm_graphics || !wasm_storage || !wasm_frames) {return -2;}
+    memcpy(wasm_mapping,(const void *)pe_h,PE_HEADER);
+    mapping=wasm_mapping; pe_h=wasm_mapping;
+    pe_h[H_FLAGS]=0x100;
+    return 0;
+}
+EMSCRIPTEN_KEEPALIVE int pe_wasm_finish(void) {
+    if(!mapping) {return 0;}
+    wasm_drain(false); wasm_drain(true);
+    pe_publish(); pe_h[H_STATUS]=3;
+    FILE *f=fopen("/pe-screen.mmap","wb");
+    if(!f || fwrite(mapping,PE_MAP_SIZE,1,f)!=1) {wasm_capture_error=1;}
+    if(f && fclose(f)) {wasm_capture_error=1;}
+    if(fclose(wasm_graphics) || fclose(wasm_storage) || fclose(wasm_frames)) {wasm_capture_error=1;}
+    wasm_graphics=wasm_storage=wasm_frames=NULL;
+    mapping=NULL; pe_h=local_header;
+    return wasm_capture_error?-1:0;
+}
+#endif
 
 /* Shared instrumentation protocol; only the mapping, timer and wait primitives
  * depend on the platform. i386 hosts share the same little-endian wire ABI. */
 void pe_pause_ms(uint32_t ms) {
 #ifdef _WIN32
     Sleep(ms);
+#elif defined(__EMSCRIPTEN__)
+    double until=emscripten_get_now()+ms;
+    while(emscripten_get_now()<until) {}
 #else
     struct timespec req = {ms / 1000, (long)(ms % 1000) * 1000000L};
     while (nanosleep(&req, &req) < 0 && errno == EINTR) {}
@@ -45,6 +95,8 @@ void pe_pause_ms(uint32_t ms) {
 static bool pe_owner_gone(void) {
 #ifdef _WIN32
     return owner_handle && WaitForSingleObject(owner_handle,0)==WAIT_OBJECT_0;
+#elif defined(__EMSCRIPTEN__)
+    return false;
 #else
     uint32_t owner=pe_h[H_OWNER];
     return owner && kill((pid_t)owner, 0) < 0 && errno == ESRCH;
@@ -62,11 +114,18 @@ void pe_wait_start(void) {
     pe_init();
     if(!mapping) {return;}
     volatile uint32_t *gate=(volatile uint32_t *)((char *)mapping+1236);
+    #ifndef __EMSCRIPTEN__
     while(*gate) {service();pe_pause_ms(5);}
+    #else
+    (void)gate;
+    #endif
 }
 unsigned pe_gc_blocks(uint32_t *out, unsigned capacity);
 void pe_debug_service(void) {
     if(!mapping) {return;}
+#ifdef __EMSCRIPTEN__
+    return; // snapshots are collected after a bounded run, not by blocking JS
+#endif
     volatile uint32_t *p=(volatile uint32_t *)((char *)mapping+1192);
     if(p[0]==p[1]) {return;}
     uint32_t request=p[0];
@@ -86,6 +145,8 @@ uint64_t pe_wall_us(void) {
     QueryPerformanceCounter(&now); if(!frequency.QuadPart) {QueryPerformanceFrequency(&frequency);}
     return (uint64_t)(now.QuadPart / frequency.QuadPart)*1000000 +
         (uint64_t)(now.QuadPart % frequency.QuadPart)*1000000/frequency.QuadPart;
+#elif defined(__EMSCRIPTEN__)
+    return (uint64_t)(emscripten_get_now()*1000.0)+1;
 #else
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {abort();}
@@ -110,6 +171,7 @@ void pe_trace(unsigned kind, int value, int extra, const char *name) {
         pe_trace(17,0,0,NULL);
         for(unsigned i=0;frame && i<16;i++,frame=frame->prev_state) {
             const mp_raw_code_t *rc=frame->fun_bc->rc;
+            if(!rc || !frame->ip || !rc->prelude.opcodes) {continue;}
             char label[236];
             snprintf(label,sizeof(label),"%s|%s",qstr_str(MP_CODE_QSTR_MAP(frame->fun_bc->context,0)),
                 qstr_str(MP_CODE_QSTR_MAP(frame->fun_bc->context,rc->prelude.qstr_block_name_idx)));
@@ -128,6 +190,9 @@ void pe_trace(unsigned kind, int value, int extra, const char *name) {
     unsigned capacity=storage?512:1024;
     unsigned offset=storage?664000:400000;
     volatile uint32_t *control=(volatile uint32_t *)((char *)mapping+(storage?1240:1024));
+    #ifdef __EMSCRIPTEN__
+    if(control[0]-control[1]>=capacity) {wasm_drain(storage);}
+    #endif
     uint32_t write=control[0], read=control[1];
     static char discard[256];
     bool full=write-read>=capacity;
@@ -150,6 +215,7 @@ void pe_trace_frame(unsigned kind, const void *state) {
     if(!mapping || mp_prof_is_executing) {return;}
     const mp_code_state_t *code=state;
     const mp_raw_code_t *rc=code->fun_bc->rc;
+    if(!rc) {return;}
     char label[160];
     snprintf(label,sizeof(label),"%s|%s",qstr_str(MP_CODE_QSTR_MAP(code->fun_bc->context,0)),
         qstr_str(MP_CODE_QSTR_MAP(code->fun_bc->context,rc->prelude.qstr_block_name_idx)));
@@ -167,7 +233,7 @@ static void close_mapping(void) {
     if(owner_handle) {CloseHandle(owner_handle);}
     if(run_event) {CloseHandle(run_event);}
     if(ready_event) {CloseHandle(ready_event);}
-#else
+#elif !defined(__EMSCRIPTEN__)
     if(mapping) {munmap(mapping, PE_MAP_SIZE);}
 #endif
 }
@@ -193,7 +259,7 @@ void pe_init(void) {
         if(GetEnvironmentVariableW(L"PE_RUN_EVENT",path,32768)) {run_event=OpenEventW(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,path);}
         if(GetEnvironmentVariableW(L"PE_READY_EVENT",path,32768)) {ready_event=OpenEventW(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,path);}
     }
-#else
+#elif !defined(__EMSCRIPTEN__)
     const char *path=getenv("PE_MAP");
     if(path && *path) {
         int fd=open(path,O_RDWR);
@@ -211,7 +277,7 @@ void pe_init(void) {
     pe_h[H_W]=PE_W; pe_h[H_H]=PE_H; pe_h[H_FORMAT]=565;
 #ifdef _WIN32
     pe_h[H_PID]=GetCurrentProcessId();
-#else
+#elif !defined(__EMSCRIPTEN__)
     pe_h[H_PID]=(uint32_t)getpid();
 #endif
     pe_h[H_STATUS]=1;
@@ -251,6 +317,12 @@ void pe_present(void) {
     pe_trace(5,0,0,NULL);
     pe_init(); pe_h[H_SEQ]++; pe_memory_barrier();
     pe_h[H_FRAME]++; publish_body(); pe_memory_barrier(); pe_h[H_SEQ]++;
+#ifdef __EMSCRIPTEN__
+    if(wasm_frames) {
+        if(wasm_frame_count>=256 || fwrite(pe_vram,sizeof(pe_vram),1,wasm_frames)!=1) {wasm_capture_error=1;}
+        else {wasm_frame_count++;}
+    }
+#endif
 }
 void pe_checkpoint(unsigned count,const int32_t *state) {
     pe_init();
@@ -262,6 +334,9 @@ void pe_checkpoint(unsigned count,const int32_t *state) {
     pe_h[H_CHECKPOINT]++;
     publish_body(); pe_memory_barrier(); pe_h[H_SEQ]++;
     if(!mapping) {return;}
+#ifdef __EMSCRIPTEN__
+    return; // JS owns scheduling: no synchronous wait on its own thread
+#endif
     pe_memory_barrier(); pe_h[H_STATUS]=2;
 #ifdef _WIN32
     if(ready_event) {SetEvent(ready_event);}

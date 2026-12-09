@@ -6,6 +6,9 @@
 #define CAP 16384
 typedef struct {mp_obj_base_t base;} pe_usb;
 static volatile uint32_t *control(void) {
+    #ifdef __EMSCRIPTEN__
+    mp_raise_NotImplementedError(MP_ERROR_TEXT("WASM has no native USB transport"));
+    #endif
     char *map=pe_mapping();
     if(!map) {mp_raise_OSError(MP_ENODEV);}
     return (volatile uint32_t *)(map+1260);

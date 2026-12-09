@@ -49,3 +49,13 @@ static mp_obj_t mp_time_localtime_get(void) {
 static mp_obj_t mp_time_time_get(void) {
     return mp_obj_new_float((mp_float_t)mp_hal_time_ms() / 1000);
 }
+
+#if defined(PE_HOST_INSTRUMENT)
+MP_DECLARE_CONST_FUN_OBJ_0(pe_time_monotonic_obj);
+#define MICROPY_PY_TIME_EXTRA_GLOBALS { MP_ROM_QSTR(MP_QSTR_monotonic), MP_ROM_PTR(&pe_time_monotonic_obj) },
+#elif defined(PE_WASM_HEADLESS)
+#include <emscripten.h>
+static mp_obj_t pe_wasm_monotonic(void) {return mp_obj_new_float(emscripten_get_now()/1000.0);}
+static MP_DEFINE_CONST_FUN_OBJ_0(pe_wasm_monotonic_obj,pe_wasm_monotonic);
+#define MICROPY_PY_TIME_EXTRA_GLOBALS { MP_ROM_QSTR(MP_QSTR_monotonic), MP_ROM_PTR(&pe_wasm_monotonic_obj) },
+#endif

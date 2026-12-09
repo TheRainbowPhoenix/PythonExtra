@@ -47,7 +47,7 @@ INC += -I$(VARIANT_DIR)
 
 CFLAGS += -std=c99 -Wall -Werror -Wdouble-promotion -Wfloat-conversion
 CFLAGS += -Os -DNDEBUG
-CFLAGS += $(INC)
+CFLAGS += $(INC) $(CFLAGS_EXTRA)
 
 EXPORTED_FUNCTIONS_EXTRA += ,\
 	_mp_js_do_exec,\
@@ -114,6 +114,7 @@ SRC_C += \
 	mphalport.c \
 	objjsproxy.c \
 	proxy_c.c \
+	$(wildcard $(VARIANT_DIR)/*.c)
 
 # List of sources for qstr extraction.
 SRC_QSTR += $(SRC_C) $(SRC_SHARED)

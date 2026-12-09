@@ -47,6 +47,19 @@ static uint64_t pe_draw_clock(void) {
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 #endif
 }
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EMSCRIPTEN_KEEPALIVE int pe_wasm_configure(int capture) {
+    if(pe_draw_enabled!=-1) {return -1;}
+    return capture?setenv("PE_DRAW_TRACE","/pe-graphics.draw",1):unsetenv("PE_DRAW_TRACE");
+}
+EMSCRIPTEN_KEEPALIVE int pe_wasm_finish(void) {
+    pe_draw_flush();
+    if(!pe_draw_file) {return 0;}
+    int rc=fclose(pe_draw_file);pe_draw_file=NULL;pe_draw_enabled=0;
+    return rc;
+}
+#endif
 static uint64_t pe_draw_begin(void) {
     if (pe_draw_enabled == -1) {
         const char *path = getenv("PE_DRAW_TRACE");
