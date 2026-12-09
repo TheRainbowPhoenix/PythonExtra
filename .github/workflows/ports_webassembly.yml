@@ -1,6 +1,7 @@
 name: webassembly port
 
 on:
+  workflow_dispatch:
   push:
   pull_request:
     paths:
@@ -18,13 +19,37 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Install packages
       run: source tools/ci.sh && ci_webassembly_setup
+    # mpy-cross is a native host tool, not an Emscripten target. GCC 13
+    # accepts the fixed-width Thumb opcode tables in this MicroPython revision.
+    - name: Build native mpy-cross with GCC 13
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc-13
+        make -C mpy-cross -j2 CC=gcc-13
     - name: Build
       run: source tools/ci.sh && ci_webassembly_build
+    - name: Build minified JavaScript module
+      run: make -C ports/webassembly VARIANT=pyscript min
+    - name: Verify WebAssembly output files
+      run: |
+        test -s ports/webassembly/build-pyscript/micropython.mjs
+        test -s ports/webassembly/build-pyscript/micropython.min.mjs
+        test -s ports/webassembly/build-pyscript/micropython.wasm
+    - name: Upload WebAssembly interpreter
+      uses: actions/upload-artifact@v6
+      with:
+        name: PythonExtra-webassembly-pyscript
+        path: |
+          ports/webassembly/build-pyscript/micropython.mjs
+          ports/webassembly/build-pyscript/micropython.min.mjs
+          ports/webassembly/build-pyscript/micropython.wasm
+        if-no-files-found: error
+        retention-days: 90
     - name: Run tests
       run: source tools/ci.sh && ci_webassembly_run_tests
     - name: Print failures
