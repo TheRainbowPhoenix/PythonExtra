@@ -18,7 +18,7 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW32
@@ -31,7 +31,7 @@ jobs:
         working-directory: ports/windows
         run: make -j2 VARIANT=fxcp_headless
       - name: Checkout published gint type contract
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/pythonextra-template
           ref: master
@@ -67,7 +67,7 @@ jobs:
           "import gint; gint.trace_reset(); assert gint.dwindow_get() == (0,0,320,528); gint.trace_keys(gint.KEY_LEFT); assert gint.keypressed(gint.KEY_LEFT); gint.cleareventflips(); assert not gint.keypressed(gint.KEY_LEFT); gint.trace_keys(0); assert gint.keyreleased(gint.KEY_LEFT); old=gint.dwindow_set(0,0,4,4); gint.dpixel(8,8,0); gint.dpixel(2,2,0); assert gint.trace_stats()[-1] == 1; assert gint.dwindow_set(*old) == (0,0,4,4)"
 
       - name: Checkout MiscPythonExtra portable LZW
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
           ref: feature/pe-headless-devtools

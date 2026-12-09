@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install 32-bit build dependencies
         run: |
@@ -38,7 +38,7 @@ jobs:
         run: make -C ports/unix -j2 VARIANT=fxcp_headless
 
       - name: Checkout published gint type contract
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/pythonextra-template
           # Keep the published typing contract reproducible as well.
@@ -95,7 +95,7 @@ jobs:
           retention-days: 90
 
       - name: Checkout MiscPythonExtra samples
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
           # Pin the examples and integration harness from the last green run.
@@ -104,7 +104,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout upstream spu-tools remote client
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: mergmann/spu-tools
           # Last green integration run uses EXEC (0x1003). Newer main defaults

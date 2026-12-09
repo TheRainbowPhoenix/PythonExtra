@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout agent harness
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
           ref: b24c94cc544de0fd67f072484d47211b93a5905c
