@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_headless:
+        description: Create the rolling headless-tools release (first publication)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -360,6 +365,7 @@ jobs:
         retention-days: 90
     - name: Build native gint WASM variants
       run: |
+        source emsdk/emsdk_env.sh
         make -C ports/webassembly -j2 VARIANT=fxcp_headless
         make -C ports/webassembly -j2 VARIANT=fxcp_headless min
         make -C ports/webassembly -j2 VARIANT=fxcp_instrument
@@ -581,3 +587,222 @@ jobs:
           path: build/parity.json
           if-no-files-found: error
           retention-days: 90
+
+  raytracer:
+    name: Agent raytracer (${{ matrix.id }})
+    needs: [linux, linux-instrument, windows, wasm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-headless
+            os: ubuntu-24.04
+            variant: headless
+            runtime: native
+            artifact: PythonExtra-fxcp-headless-linux-i386
+          - id: linux-instrument
+            os: ubuntu-24.04
+            variant: instrument
+            runtime: native
+            artifact: PythonExtra-fxcp-instrument-linux-i386
+          - id: windows-headless
+            os: windows-latest
+            variant: headless
+            runtime: native
+            artifact: PythonExtra-fxcp-headless-win32
+          - id: windows-instrument
+            os: windows-latest
+            variant: instrument
+            runtime: native
+            artifact: PythonExtra-fxcp-instrument-win32
+          - id: node-headless
+            os: ubuntu-24.04
+            variant: headless
+            runtime: node
+            artifact: PythonExtra-fxcp-headless-wasm
+          - id: node-instrument
+            os: ubuntu-24.04
+            variant: instrument
+            runtime: node
+            artifact: PythonExtra-fxcp-instrument-wasm
+          - id: deno-headless
+            os: ubuntu-24.04
+            variant: headless
+            runtime: deno
+            artifact: PythonExtra-fxcp-headless-wasm
+          - id: deno-instrument
+            os: ubuntu-24.04
+            variant: instrument
+            runtime: deno
+            artifact: PythonExtra-fxcp-instrument-wasm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: TheRainbowPhoenix/MiscPythonExtra
+          ref: d926a1339448cc49280bc589992f9b73cb84dcd1
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: denoland/setup-deno@v2
+        if: matrix.runtime == 'deno'
+        with:
+          deno-version: v2.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: build/runtime
+      - name: Install Linux i386 loader and unpack
+        if: runner.os == 'Linux' && matrix.runtime == 'native'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libc6-i386
+          tar -xzf build/runtime/${{ matrix.artifact }}.tar.gz -C build/runtime
+      - name: Run actual raytracer regression
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          if [ "$RUNTIME" = native ]; then
+            exe=build/runtime/micropython
+            if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+            target=(--exe "$exe")
+          else
+            target=(--wasm build/runtime/micropython.mjs --runtime "$RUNTIME")
+          fi
+          python tools/pe-headless/test_runtime_report.py
+          python tools/pe-headless/runtime_report.py "${target[@]}" --variant "$VARIANT" --script tools/pe-headless/fixtures/runtime_smoke.py --out build/smoke
+          python tools/pe-headless/profile_matrix.py "${target[@]}" --variant "$VARIANT" \
+            --original tools/pe-headless/fixtures/raytracer_baseline.py --optimized render_raytracer.py --out build/raytracer
+      - name: Upload raytracer and runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-raytracer-${{ matrix.id }}
+          path: |
+            build/raytracer
+            build/smoke
+          if-no-files-found: warn
+          retention-days: 90
+
+  raytracer-parity:
+    name: Raytracer parity across six native/WASM variants
+    needs: [raytracer, agent-parity]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: PythonExtra-raytracer-*
+          path: evidence
+      - name: Compare original and optimized draw counts and all rendered frames
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          expected = ["linux-headless","linux-instrument","windows-headless","windows-instrument","node-headless","node-instrument","deno-headless","deno-instrument"]
+          reports = {}
+          for name in expected:
+              p = Path('evidence') / ('PythonExtra-raytracer-'+name) / 'raytracer/raytracer.json'
+              r = json.loads(p.read_text())
+              assert r['status']=='ok' and r['reference_frames']==18, r
+              assert r['original']['calls']==r['optimized']['calls']==r['reference_calls'], r
+              assert sum(r['reference_calls'].values())==8214, r
+              reports[name]=r
+          full = [v for k,v in reports.items() if k.endswith('-instrument')]
+          expected_frames=full[0]['original']['frame_hashes']
+          assert len(expected_frames)==18
+          assert all(r['original']['frame_hashes']==r['optimized']['frame_hashes']==expected_frames for r in full)
+          Path('raytracer-parity.json').write_text(json.dumps({'status':'ok','compared_frames':18,'reports':reports},indent=2)+'\n')
+          print('PASS: 8 runtime/backend runs, 18 actual frames match across native and WASM instrument hosts')
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-raytracer-parity
+          path: raytracer-parity.json
+          if-no-files-found: error
+          retention-days: 90
+
+  release-package:
+    name: Prepare headless-tools release
+    needs: [raytracer-parity]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: TheRainbowPhoenix/MiscPythonExtra
+          ref: d926a1339448cc49280bc589992f9b73cb84dcd1
+          path: misc
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: PythonExtra-fxcp-*
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-raytracer-parity
+          path: parity
+      - name: Assemble six binary packages and checksum manifest
+        env:
+          MISC_SHA: d926a1339448cc49280bc589992f9b73cb84dcd1
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, zipfile
+          from pathlib import Path
+          dest=Path('release'); dest.mkdir()
+          for v in ('headless','instrument'):
+              for platform in ('linux-i386','win32','wasm'):
+                  name=f'PythonExtra-fxcp-{v}-{platform}'
+                  root=Path('artifacts')/name
+                  if platform=='linux-i386':
+                      shutil.copy2(root/(name+'.tar.gz'),dest)
+                  else:
+                      required=['micropython.exe'] if platform=='win32' else ['micropython.mjs','micropython.min.mjs','micropython.wasm']
+                      with zipfile.ZipFile(dest/(name+'.zip'),'w',zipfile.ZIP_DEFLATED) as z:
+                          for file in required: z.write(root/file,file)
+                          if platform=='wasm' and v=='instrument':
+                              for file in ('pe_web.mjs','wasm_preview.html'):
+                                  z.write(Path('misc/tools/pe-headless')/file,file)
+          with zipfile.ZipFile(dest/'PythonExtra-devtools.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for path in Path('misc/tools/pe-headless').rglob('*'):
+                  if path.is_file() and '__pycache__' not in path.parts: z.write(path,path.relative_to('misc'))
+              for path in ('AGENTS.md','render_raytracer.py'): z.write(Path('misc')/path,path)
+          shutil.copy2('parity/raytracer-parity.json',dest)
+          hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(dest.iterdir())}
+          (dest/'manifest.json').write_text(json.dumps({'pythonextra_commit':os.environ['GITHUB_SHA'],'misc_commit':os.environ['MISC_SHA'],'workflow_run':os.environ['GITHUB_RUN_ID'],'sha256':hashes},indent=2)+'\n')
+          (dest/'SHA256SUMS').write_text(''.join(f'{digest}  {name}\n' for name,digest in hashes.items()))
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-headless-tools-release
+          path: release
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish or refresh rolling headless-tools release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST_PUBLISH: ${{ inputs.publish_headless || false }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          if [ "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]; then
+            echo "A newer main commit exists; skipping stale release publication"
+            exit 0
+          fi
+          notes="Validated PythonExtra $GITHUB_SHA. See manifest.json for exact binary provenance and checksums; the rolling tag is a stable download URL. Run: $GITHUB_SERVER_URL/$repo/actions/runs/$GITHUB_RUN_ID"
+          if gh release view headless-tools --repo "$repo" >/dev/null 2>release-error.txt; then
+            gh release upload headless-tools release/* --clobber --repo "$repo"
+            gh release edit headless-tools --title headless-tools --notes "$notes" --repo "$repo"
+          elif [ "$FIRST_PUBLISH" = true ]; then
+            gh release create headless-tools release/* --title headless-tools --target "$GITHUB_SHA" --notes "$notes" --prerelease --latest=false --repo "$repo"
+          elif grep -qi 'not found' release-error.txt; then
+            echo 'Release prepared; create it using workflow_dispatch publish_headless=true.'
+          else
+            cat release-error.txt >&2
+            exit 1
+          fi
