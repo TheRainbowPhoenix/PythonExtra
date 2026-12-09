@@ -181,6 +181,41 @@ jobs:
           path: build/fxcp-headless-probe.json
           if-no-files-found: ignore
 
+  linux-instrument:
+    name: Linux (full instrumentation)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install 32-bit build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gcc-multilib libc6-dev-i386 python3 file
+      - name: Build full 32-bit SHM interpreter
+        run: make -C ports/unix -j2 VARIANT=fxcp_instrument
+      - name: Verify native executable
+        run: |
+          exe=ports/unix/build-fxcp_instrument/micropython
+          file "$exe" | grep -q 'ELF 32-bit'
+          "$exe" -c "import gint,struct; assert struct.calcsize('P')==4; assert hasattr(gint,'host_checkpoint'); gint.dclear(gint.C_WHITE); assert gint.dgetpixel(0,0)==gint.C_WHITE"
+      - name: Package Linux instrumentation executable
+        run: |
+          mkdir -p build
+          tar -czf build/PythonExtra-fxcp-instrument-linux-i386.tar.gz -C ports/unix/build-fxcp_instrument micropython
+      - name: Upload Linux instrumentation executable
+        uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-fxcp-instrument-linux-i386
+          path: build/PythonExtra-fxcp-instrument-linux-i386.tar.gz
+          if-no-files-found: error
+          retention-days: 90
+      - name: Check full instrumentation typing semantics
+        run: python3 tools/pe-headless/test_gint_contract.py --exe ports/unix/build-fxcp_instrument/micropython
+      - name: Test full SHM Graphics recorder and independent screen reader
+        run: python3 tools/pe-headless/test_instrument_graphics.py --exe ports/unix/build-fxcp_instrument/micropython
+      - name: Test actual gint.USB over SHM / TCP loopback
+        run: python3 tools/pe-headless/test_instrument_usb.py --exe ports/unix/build-fxcp_instrument/micropython
+
   windows:
     name: Windows (headless + SHM)
     runs-on: windows-latest
@@ -329,9 +364,9 @@ jobs:
       if: failure()
       run: tests/run-tests.py --print-failures
 
-  agent-devtools:
+  agent-devtools-linux:
     name: Agent DevTools tests (Linux / Node / Deno)
-    needs: [linux, windows, wasm]
+    needs: [linux, linux-instrument, windows, wasm]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -341,6 +376,16 @@ jobs:
           repository: TheRainbowPhoenix/MiscPythonExtra
           ref: b24c94cc544de0fd67f072484d47211b93a5905c
           persist-credentials: false
+      - name: Checkout PythonExtra test tools
+        uses: actions/checkout@v6
+        with:
+          path: pythonextra
+          persist-credentials: false
+      - name: Download Linux full instrumentation artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-fxcp-instrument-linux-i386
+          path: build/linux-instrument
       - name: Download Linux artifact from this run
         uses: actions/download-artifact@v4
         with:
@@ -358,12 +403,26 @@ jobs:
           tar -xzf build/linux/PythonExtra-fxcp-headless-linux-i386.tar.gz -C build/linux
           file build/linux/micropython
           test -x build/linux/micropython
+          tar -xzf build/linux-instrument/PythonExtra-fxcp-instrument-linux-i386.tar.gz -C build/linux-instrument
+          test -x build/linux-instrument/micropython
       - name: Install Deno 2
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
       - name: Check report parser
         run: python3 tools/pe-headless/test_runtime_report.py
+      - name: Verify both downloaded Linux variants with native agent
+        run: |
+          python3 pythonextra/tools/pe-headless/agent_native_test.py --exe build/linux/micropython --variant headless --out build/report-native-headless
+          python3 pythonextra/tools/pe-headless/agent_native_test.py --exe build/linux-instrument/micropython --variant instrument --out build/report-native-instrument
+      - name: Check behavioral contracts on both Linux artifacts
+        run: |
+          python3 pythonextra/tools/pe-headless/test_gint_contract.py --exe build/linux/micropython
+          python3 pythonextra/tools/pe-headless/test_gint_contract.py --exe build/linux-instrument/micropython
+      - name: Check full SHM screen and USB on downloaded Linux artifact
+        run: |
+          python3 pythonextra/tools/pe-headless/test_instrument_graphics.py --exe build/linux-instrument/micropython
+          python3 pythonextra/tools/pe-headless/test_instrument_usb.py --exe build/linux-instrument/micropython
       - name: Capture actual downloaded Linux runtime
         run: |
           python3 tools/pe-headless/runtime_report.py --exe build/linux/micropython \
@@ -405,4 +464,94 @@ jobs:
           name: PythonExtra-agent-runtime-evidence
           path: build/report-*
           if-no-files-found: warn
+          retention-days: 90
+
+  agent-devtools-windows:
+    name: Agent DevTools tests (Windows)
+    needs: [linux, linux-instrument, windows, wasm]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Download Windows headless artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-fxcp-headless-win32
+          path: build/windows-headless
+      - name: Download Windows full instrumentation artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-fxcp-instrument-win32
+          path: build/windows-instrument
+      - name: Verify both downloaded Windows variants with native agent
+        run: |
+          python tools/pe-headless/agent_native_test.py --exe build/windows-headless/micropython.exe --variant headless --out build/report-native-headless
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/pe-headless/agent_native_test.py --exe build/windows-instrument/micropython.exe --variant instrument --out build/report-native-instrument
+      - name: Check behavioral contracts on both Windows artifacts
+        run: |
+          python tools/pe-headless/test_gint_contract.py --exe build/windows-headless/micropython.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/pe-headless/test_gint_contract.py --exe build/windows-instrument/micropython.exe
+      - name: Check full SHM screen and USB on downloaded Windows artifact
+        run: |
+          python tools/pe-headless/test_instrument_graphics.py --exe build/windows-instrument/micropython.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/pe-headless/test_instrument_usb.py --exe build/windows-instrument/micropython.exe
+      - name: Upload Windows agent evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-agent-runtime-evidence-windows
+          path: build/report-*
+          if-no-files-found: warn
+          retention-days: 90
+
+  agent-parity:
+    name: Agent DevTools cross-platform parity
+    needs: [agent-devtools-linux, agent-devtools-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-agent-runtime-evidence
+          path: build/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-agent-runtime-evidence-windows
+          path: build/windows
+      - name: Compare all four native runs and exact framebuffer pixels
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          reports = {}
+          for platform in ('linux', 'windows'):
+              for variant in ('headless', 'instrument'):
+                  path = Path('build') / platform / ('report-native-' + variant)
+                  r = json.loads((path / 'report.json').read_text())
+                  assert r['status'] == 'ok' and r['exit_code'] == 0, r
+                  assert r['draw_calls'] == 15 and r['frames'] == 3, r
+                  assert r['metrics']['after']['checksum'] == 332833500, r
+                  assert r['metrics']['capabilities']['instrument'] == (variant == 'instrument')
+                  reports[platform + '-' + variant] = r
+          assert len({json.dumps(r['methods'], sort_keys=True) for r in reports.values()}) == 1
+          a = Path('build/linux/report-native-instrument/screen.rgb565').read_bytes()
+          b = Path('build/windows/report-native-instrument/screen.rgb565').read_bytes()
+          assert len(a) == 320*528*2 and a == b, 'full native framebuffer mismatch'
+          result = {'status': 'ok', 'framebuffer_sha256': reports['linux-instrument']['framebuffer_sha256'],
+                    'compared_pixels': 320*528, 'reports': reports}
+          Path('build/parity.json').write_text(json.dumps(result, indent=2)+'\n')
+          print('PASS: all four native artifacts, identical draw counts and 168960 RGB565 pixels')
+          PY
+      - name: Upload parity report
+        uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-agent-native-parity
+          path: build/parity.json
+          if-no-files-found: error
           retention-days: 90
