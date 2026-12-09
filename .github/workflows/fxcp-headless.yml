@@ -641,7 +641,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: ea539e48105ec315fcd922f860f35bd0a688f645
+          ref: e194ebf35b95ecae0a1ca59ca55cf48551a3c099
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -701,7 +701,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: ea539e48105ec315fcd922f860f35bd0a688f645
+          ref: e194ebf35b95ecae0a1ca59ca55cf48551a3c099
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -786,7 +786,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: ea539e48105ec315fcd922f860f35bd0a688f645
+          ref: e194ebf35b95ecae0a1ca59ca55cf48551a3c099
           path: misc
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -799,7 +799,7 @@ jobs:
           path: parity
       - name: Assemble six binary packages and checksum manifest
         env:
-          MISC_SHA: ea539e48105ec315fcd922f860f35bd0a688f645
+          MISC_SHA: e194ebf35b95ecae0a1ca59ca55cf48551a3c099
         run: |
           python3 - <<'PY'
           import hashlib, json, os, shutil, zipfile
