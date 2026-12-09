@@ -1,11 +1,12 @@
-# .github/workflows/build-docs.yml
-name: Build docs
+name: Docs
 
 on:
   push:
   pull_request:
     paths:
-      - docs/**
+      - 'docs/**'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -44,7 +45,7 @@ jobs:
   deploy:
     # Only this job deploys to Pages
     needs: build
-    if: github.event_name != 'pull_request'   # skip PRs; deploy on push/manual
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' # only publish main
     runs-on: ubuntu-latest
     permissions:
       pages: write      # required for Pages deployment
