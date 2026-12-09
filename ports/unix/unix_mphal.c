@@ -35,6 +35,9 @@
 #include "py/mpthread.h"
 #include "py/runtime.h"
 #include "extmod/misc.h"
+#ifdef PE_HOST_INSTRUMENT
+#include "pe_host.h"
+#endif
 
 #if defined(__GLIBC__) && defined(__GLIBC_PREREQ)
 #if __GLIBC_PREREQ(2, 25)
@@ -206,6 +209,9 @@ void mp_hal_stdout_tx_str(const char *str) {
 
 #ifndef mp_hal_ticks_ms
 mp_uint_t mp_hal_ticks_ms(void) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {return pe_clock_us()/1000;}
+#endif
     #if (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0) && defined(_POSIX_MONOTONIC_CLOCK)
     struct timespec tv;
     clock_gettime(CLOCK_MONOTONIC, &tv);
@@ -220,6 +226,9 @@ mp_uint_t mp_hal_ticks_ms(void) {
 
 #ifndef mp_hal_ticks_us
 mp_uint_t mp_hal_ticks_us(void) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {return pe_clock_us();}
+#endif
     #if (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0) && defined(_POSIX_MONOTONIC_CLOCK)
     struct timespec tv;
     clock_gettime(CLOCK_MONOTONIC, &tv);
@@ -234,6 +243,9 @@ mp_uint_t mp_hal_ticks_us(void) {
 
 #ifndef mp_hal_time_ns
 uint64_t mp_hal_time_ns(void) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {return pe_clock_us()*1000;}
+#endif
     struct timeval tv;
     gettimeofday(&tv, NULL);
     return (uint64_t)tv.tv_sec * 1000000000ULL + (uint64_t)tv.tv_usec * 1000ULL;
@@ -242,6 +254,9 @@ uint64_t mp_hal_time_ns(void) {
 
 #ifndef mp_hal_delay_ms
 void mp_hal_delay_ms(mp_uint_t ms) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {pe_delay_us((uint64_t)ms*1000);return;}
+#endif
     mp_uint_t start = mp_hal_ticks_ms();
     while (mp_hal_ticks_ms() - start < ms) {
         mp_event_wait_ms(1);

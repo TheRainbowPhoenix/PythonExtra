@@ -17,6 +17,9 @@ enum { H_MAGIC, H_VERSION, H_W, H_H, H_FORMAT, H_PID, H_STATUS, H_SEQ,
 typedef struct {uint32_t lo,hi,type,key; int32_t x,y;} pe_event;
 extern volatile uint32_t *pe_h;
 extern uint16_t pe_vram[PE_PIXELS];
+/* Full fence between payload writes and shared ring cursor publication. */
+static inline void pe_memory_barrier(void) {__atomic_thread_fence(__ATOMIC_SEQ_CST);}
+void pe_pause_ms(uint32_t ms);
 void pe_init(void);
 void *pe_mapping(void);
 bool pe_virtual(void);

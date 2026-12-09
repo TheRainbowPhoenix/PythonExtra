@@ -76,7 +76,13 @@ static inline int mp_hal_readline(vstr_t *vstr, const char *p) {
 
 #endif
 
+#ifdef PE_HOST_INSTRUMENT
+#include "pe_host.h"
+#endif
 static inline void mp_hal_delay_us(mp_uint_t us) {
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual()) {pe_delay_us(us);return;}
+#endif
     usleep(us);
 }
 #define mp_hal_ticks_cpu() 0

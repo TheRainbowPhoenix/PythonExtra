@@ -1,7 +1,17 @@
 #include "pe_host.h"
 #include "py/runtime.h"
 #include "py/gc.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "pe_trace.h"
@@ -12,17 +22,47 @@ static uint32_t local_header[PE_HEADER/4];
 volatile uint32_t *pe_h = local_header;
 uint16_t pe_vram[PE_PIXELS];
 static void *mapping;
+#ifdef _WIN32
 static HANDLE file_handle, map_handle, owner_handle;
 static HANDLE run_event, ready_event;
+#endif
 static uint64_t virtual_us, epoch_ms, pixels;
 static bool initialized;
 static unsigned checks;
 static void service(void);
+
+/* Shared instrumentation protocol; only the mapping, timer and wait primitives
+ * depend on the platform. i386 hosts share the same little-endian wire ABI. */
+void pe_pause_ms(uint32_t ms) {
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    struct timespec req = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    while (nanosleep(&req, &req) < 0 && errno == EINTR) {}
+#endif
+}
+
+static bool pe_owner_gone(void) {
+#ifdef _WIN32
+    return owner_handle && WaitForSingleObject(owner_handle,0)==WAIT_OBJECT_0;
+#else
+    uint32_t owner=pe_h[H_OWNER];
+    return owner && kill((pid_t)owner, 0) < 0 && errno == ESRCH;
+#endif
+}
+
+static uint64_t pe_tick_ms(void) {
+#ifdef _WIN32
+    return GetTickCount64();
+#else
+    return pe_wall_us() / 1000;
+#endif
+}
 void pe_wait_start(void) {
     pe_init();
     if(!mapping) {return;}
     volatile uint32_t *gate=(volatile uint32_t *)((char *)mapping+1236);
-    while(*gate) {service();Sleep(5);}
+    while(*gate) {service();pe_pause_ms(5);}
 }
 unsigned pe_gc_blocks(uint32_t *out, unsigned capacity);
 void pe_debug_service(void) {
@@ -31,20 +71,26 @@ void pe_debug_service(void) {
     if(p[0]==p[1]) {return;}
     uint32_t request=p[0];
     p[2]=pe_gc_blocks((uint32_t *)((char *)mapping+900000),256);
-    pe_heap_sample(); p[3]=1; MemoryBarrier(); p[1]=request;
+    pe_heap_sample(); p[3]=1; pe_memory_barrier(); p[1]=request;
     while(p[4]!=request) {
         if(pe_h[H_STOP]) {mp_raise_type(&mp_type_SystemExit);}
-        if(owner_handle && WaitForSingleObject(owner_handle,0)==WAIT_OBJECT_0) {ExitProcess(125);}
-        Sleep(5);
+        if(pe_owner_gone()) {exit(125);}
+        pe_pause_ms(5);
     }
     p[3]=0;
 }
 void *pe_mapping(void) {pe_init();return mapping;}
 uint64_t pe_wall_us(void) {
+#ifdef _WIN32
     LARGE_INTEGER now; static LARGE_INTEGER frequency;
     QueryPerformanceCounter(&now); if(!frequency.QuadPart) {QueryPerformanceFrequency(&frequency);}
     return (uint64_t)(now.QuadPart / frequency.QuadPart)*1000000 +
         (uint64_t)(now.QuadPart % frequency.QuadPart)*1000000/frequency.QuadPart;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {abort();}
+    return (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+#endif
 }
 static mp_obj_t pe_time_monotonic(void) {
     pe_init();
@@ -91,14 +137,14 @@ void pe_trace(unsigned kind, int value, int extra, const char *name) {
     memcpy(record+12,&value,4); memcpy(record+16,&extra,4);
     memset(record+20,0,236);
     if(name) {strncpy(record+20,name,235);}
-    MemoryBarrier(); if(full) {control[2]++;} else {control[0]=write+1;}
+    pe_memory_barrier(); if(full) {control[2]++;} else {control[0]=write+1;}
 }
 void pe_heap_sample(void) {
     gc_info_t info; gc_info(&info);
-    pe_h[H_SEQ]++; MemoryBarrier();
+    pe_h[H_SEQ]++; pe_memory_barrier();
     pe_h[H_ALLOC]=info.used; pe_h[H_FREE]=info.free;
     pe_h[H_RESERVED]=info.max_free*MICROPY_BYTES_PER_GC_BLOCK;
-    MemoryBarrier(); pe_h[H_SEQ]++;
+    pe_memory_barrier(); pe_h[H_SEQ]++;
 }
 void pe_trace_frame(unsigned kind, const void *state) {
     if(!mapping || mp_prof_is_executing) {return;}
@@ -113,18 +159,23 @@ void pe_trace_frame(unsigned kind, const void *state) {
 static void close_mapping(void) {
     if (!initialized) {return;}
     pe_h[H_STATUS]=3;
-    MemoryBarrier();
+    pe_memory_barrier();
+#ifdef _WIN32
     if(mapping) {UnmapViewOfFile(mapping);}
     if(map_handle) {CloseHandle(map_handle);}
     if(file_handle) {CloseHandle(file_handle);}
     if(owner_handle) {CloseHandle(owner_handle);}
     if(run_event) {CloseHandle(run_event);}
     if(ready_event) {CloseHandle(ready_event);}
+#else
+    if(mapping) {munmap(mapping, PE_MAP_SIZE);}
+#endif
 }
 void pe_init(void) {
     if(initialized) {return;}
     initialized=true;
-    epoch_ms=GetTickCount();
+    epoch_ms=pe_tick_ms();
+#ifdef _WIN32
     wchar_t path[32768];
     if(GetEnvironmentVariableW(L"PE_MAP",path,32768)) {
         file_handle=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,
@@ -142,23 +193,42 @@ void pe_init(void) {
         if(GetEnvironmentVariableW(L"PE_RUN_EVENT",path,32768)) {run_event=OpenEventW(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,path);}
         if(GetEnvironmentVariableW(L"PE_READY_EVENT",path,32768)) {ready_event=OpenEventW(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,path);}
     }
+#else
+    const char *path=getenv("PE_MAP");
+    if(path && *path) {
+        int fd=open(path,O_RDWR);
+        if(fd<0) {exit(120);}
+        struct stat st;
+        if(fstat(fd,&st)<0 || st.st_size!=PE_MAP_SIZE) {close(fd);exit(121);}
+        mapping=mmap(NULL,PE_MAP_SIZE,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+        close(fd);
+        if(mapping==MAP_FAILED) {mapping=NULL;exit(123);}
+        pe_h=(volatile uint32_t *)mapping;
+        if(pe_h[H_MAGIC]!=0x50454931 || pe_h[H_VERSION]!=1) {exit(124);}
+    }
+#endif
     pe_h[H_MAGIC]=0x50454931; pe_h[H_VERSION]=1;
     pe_h[H_W]=PE_W; pe_h[H_H]=PE_H; pe_h[H_FORMAT]=565;
-    pe_h[H_PID]=GetCurrentProcessId(); pe_h[H_STATUS]=1;
+#ifdef _WIN32
+    pe_h[H_PID]=GetCurrentProcessId();
+#else
+    pe_h[H_PID]=(uint32_t)getpid();
+#endif
+    pe_h[H_STATUS]=1;
     if(mapping) {uint64_t start=pe_wall_us();memcpy((char *)mapping+1040,&start,8);}
     for(unsigned i=0;i<PE_PIXELS;i++) {pe_vram[i]=0xffff;}
     atexit(close_mapping);
 }
 static void service(void) {
     if(pe_h[H_STOP]) {mp_raise_type(&mp_type_SystemExit);}
-    if(owner_handle && WaitForSingleObject(owner_handle,0)==WAIT_OBJECT_0) {ExitProcess(125);}
+    if(pe_owner_gone()) {exit(125);}
     pe_debug_service();
 }
 bool pe_virtual(void) {pe_init(); return (pe_h[H_FLAGS]&1)!=0;}
-uint64_t pe_clock_us(void) {pe_init(); return pe_virtual()?virtual_us:(uint64_t)(uint32_t)(GetTickCount()-(uint32_t)epoch_ms)*1000;}
+uint64_t pe_clock_us(void) {pe_init(); return pe_virtual()?virtual_us:(pe_tick_ms()-epoch_ms)*1000;}
 void pe_delay_us(uint64_t us) {
     pe_init(); service();
-    if(pe_virtual()) {virtual_us+=us;} else {Sleep((DWORD)((us+999)/1000));}
+    if(pe_virtual()) {virtual_us+=us;} else {pe_pause_ms((uint32_t)((us+999)/1000));}
 }
 void pe_draw_count(unsigned count) {
     (void)count;pe_init(); pe_h[H_DRAWS]++;
@@ -174,54 +244,61 @@ static void publish_body(void) {
     pe_h[H_PIXELS_LO]=(uint32_t)pixels; pe_h[H_PIXELS_HI]=(uint32_t)(pixels>>32);
 }
 void pe_publish(void) {
-    pe_init(); pe_h[H_SEQ]++; MemoryBarrier();
-    publish_body(); MemoryBarrier(); pe_h[H_SEQ]++;
+    pe_init(); pe_h[H_SEQ]++; pe_memory_barrier();
+    publish_body(); pe_memory_barrier(); pe_h[H_SEQ]++;
 }
 void pe_present(void) {
     pe_trace(5,0,0,NULL);
-    pe_init(); pe_h[H_SEQ]++; MemoryBarrier();
-    pe_h[H_FRAME]++; publish_body(); MemoryBarrier(); pe_h[H_SEQ]++;
+    pe_init(); pe_h[H_SEQ]++; pe_memory_barrier();
+    pe_h[H_FRAME]++; publish_body(); pe_memory_barrier(); pe_h[H_SEQ]++;
 }
 void pe_checkpoint(unsigned count,const int32_t *state) {
     pe_init();
     uint32_t token=pe_h[H_RELEASE];
     if(count>64) {mp_raise_ValueError(MP_ERROR_TEXT("at most 64 checkpoint integers"));}
-    pe_h[H_SEQ]++; MemoryBarrier();
+    pe_h[H_SEQ]++; pe_memory_barrier();
     if(mapping && state) {memcpy((uint8_t *)mapping+512,state,count*4);}
     pe_h[H_STATE_N]=count;
     pe_h[H_CHECKPOINT]++;
-    publish_body(); MemoryBarrier(); pe_h[H_SEQ]++;
+    publish_body(); pe_memory_barrier(); pe_h[H_SEQ]++;
     if(!mapping) {return;}
-    MemoryBarrier(); pe_h[H_STATUS]=2;
+    pe_memory_barrier(); pe_h[H_STATUS]=2;
+#ifdef _WIN32
     if(ready_event) {SetEvent(ready_event);}
+#endif
     while(pe_h[H_RELEASE]==token) {
         service();
         uint32_t request=pe_h[H_GC_REQUEST];
         if(request!=pe_h[H_GC_ACK]) {
-            gc_collect(); pe_publish(); MemoryBarrier(); pe_h[H_GC_ACK]=request;
-            if(ready_event) {SetEvent(ready_event);}
+            gc_collect(); pe_publish(); pe_memory_barrier(); pe_h[H_GC_ACK]=request;
+        #ifdef _WIN32
+    if(ready_event) {SetEvent(ready_event);}
+#endif
         }
-        if(run_event) {WaitForSingleObject(run_event,100);} else {Sleep(1);}
+        #ifdef _WIN32
+        if(run_event) {WaitForSingleObject(run_event,100);} else
+        #endif
+        {pe_pause_ms(1);}
     }
     pe_h[H_STATUS]=1;
 }
 void pe_vm_hook(void) {
     if((++checks&1023)!=0) {return;}
     pe_init(); pe_h[H_HEARTBEAT]++; service();
-    static DWORD last_sample;
-    DWORD now=GetTickCount();
-    if((DWORD)(now-last_sample)>=250) {last_sample=now;pe_heap_sample();}
+    static uint64_t last_sample;
+    uint64_t now=pe_tick_ms();
+    if(now-last_sample>=250) {last_sample=now;pe_heap_sample();}
 }
 bool pe_poll(pe_event *event) {
     pe_init(); service(); pe_h[H_POLLS]++;
     uint32_t read=pe_h[H_READ], write=pe_h[H_WRITE];
     if(write-read>PE_CAPACITY) {mp_raise_msg(&mp_type_RuntimeError,MP_ERROR_TEXT("input ring corrupted"));}
     if(read==write || !mapping) {return false;}
-    MemoryBarrier();
+    pe_memory_barrier();
     pe_event *slot=(pe_event *)((uint8_t *)mapping+PE_EVENTS)+(read%PE_CAPACITY);
     uint64_t due=((uint64_t)slot->hi<<32)|slot->lo;
     if(due>pe_clock_us()) {return false;}
     *event=*slot;
-    MemoryBarrier(); pe_h[H_READ]=read+1; pe_h[H_EVENT_TYPE]=event->type;
+    pe_memory_barrier(); pe_h[H_READ]=read+1; pe_h[H_EVENT_TYPE]=event->type;
     return true;
 }

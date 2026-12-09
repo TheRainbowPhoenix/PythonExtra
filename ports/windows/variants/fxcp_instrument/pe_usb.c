@@ -2,7 +2,6 @@
 #include "py/runtime.h"
 #include "py/mperrno.h"
 #include "pe_host.h"
-#include <windows.h>
 #include <string.h>
 #define CAP 16384
 typedef struct {mp_obj_base_t base;} pe_usb;
@@ -30,14 +29,14 @@ static void transmit(const void *data,size_t size) {
         size_t space=CAP-used;
         if(!space) {
             pe_delay_us(1000);
-            if(pe_virtual()) {Sleep(1);}
+            if(pe_virtual()) {pe_pause_ms(1);}
             continue;
         }
         size_t count=size<space?size:space;
         size_t first=count<CAP-w%CAP?count:CAP-w%CAP;
         memcpy(ring+w%CAP,source,first);
         if(count>first) {memcpy(ring,source+first,count-first);}
-        MemoryBarrier();h[3]=w+count;
+        pe_memory_barrier();h[3]=w+count;
         source+=count;size-=count;
     }
 }
@@ -58,7 +57,7 @@ static mp_obj_t usb_read(size_t n,const mp_obj_t *args) {
     while(h[1]==h[2]) {
         opened();
         if(timeout>=0 && pe_clock_us()-start>=(uint64_t)timeout*1000) {return mp_const_empty_bytes;}
-        pe_delay_us(1000);if(pe_virtual()) {Sleep(1);}
+        pe_delay_us(1000);if(pe_virtual()) {pe_pause_ms(1);}
     }
     uint32_t r=h[2],available=h[1]-r;
     if(available>CAP) {mp_raise_OSError(MP_EIO);}
@@ -67,7 +66,7 @@ static mp_obj_t usb_read(size_t n,const mp_obj_t *args) {
     char *ring=(char *)pe_mapping()+928000;
     size_t first=(unsigned)size<CAP-r%CAP?(unsigned)size:CAP-r%CAP;
     memcpy(v.buf,ring+r%CAP,first);memcpy(v.buf+first,ring,size-first);
-    MemoryBarrier();h[2]=r+size;
+    pe_memory_barrier();h[2]=r+size;
     return mp_obj_new_bytes_from_vstr(&v);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(usb_read_obj,1,3,usb_read);

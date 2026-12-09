@@ -1,5 +1,6 @@
 #ifdef PE_HOST_INSTRUMENT
 #include "pe_trace.h"
+#include "pe_host.h"
 #endif
 /* PE_TRACE_HOOKS */
 /*
@@ -93,6 +94,12 @@ static mp_obj_t mp_time_sleep(mp_obj_t arg) {
     #if MICROPY_PY_BUILTINS_FLOAT
     struct timeval tv;
     mp_float_t val = mp_obj_get_float(arg);
+#ifdef PE_HOST_INSTRUMENT
+    if(pe_virtual() && val >= 0 && val < 86400) {
+        pe_delay_us((uint64_t)(val * MICROPY_FLOAT_CONST(1000000.0)));
+        return mp_const_none;
+    }
+#endif
     mp_float_t ipart;
     tv.tv_usec = (time_t)MICROPY_FLOAT_C_FUN(round)(MICROPY_FLOAT_C_FUN(modf)(val, &ipart) * MICROPY_FLOAT_CONST(1000000.));
     tv.tv_sec = (suseconds_t)ipart;
