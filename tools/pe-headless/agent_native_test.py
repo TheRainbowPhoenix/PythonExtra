@@ -44,7 +44,10 @@ with open("fixture.dat", "wb") as file:
     file.write(b"PythonExtra")
 with open("fixture.dat", "rb") as file:
     assert file.read() == b"PythonExtra"
-assert sum(i*i for i in range(1000)) == 332833500
+checksum = 0
+for i in range(1000):
+    checksum += i*i
+assert checksum == 332833500
 for i in range(3):
     gint.dclear(gint.C_WHITE)
     gint.drect(10+i, 20, 40+i, 50, gint.C_BLUE)
@@ -185,7 +188,7 @@ def main():
     exe, out = a.exe.resolve(strict=True), a.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     script = out / "fixture.py"
-    script.write_text(FIXTURE, encoding="utf-8")
+    script.write_text(FIXTURE, encoding="utf-8", newline="\n")
     env = dict(os.environ)
     for k in ("PE_MAP", "PE_DRAW_TRACE", "PE_RUN_EVENT", "PE_READY_EVENT"):
         env.pop(k, None)
