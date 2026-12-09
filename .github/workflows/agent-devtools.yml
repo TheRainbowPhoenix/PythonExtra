@@ -1,0 +1,101 @@
+name: Agent devtools artifact smoke tests
+on:
+  push:
+    paths:
+      - '.github/workflows/agent-devtools.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/agent-devtools.yml'
+  workflow_dispatch:
+    inputs:
+      linux_run:
+        description: Successful Linux workflow run ID
+        default: '48394420220'
+        required: true
+      wasm_run:
+        description: Successful WASM workflow run ID
+        default: '48394420411'
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  artifact-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout agent harness
+        uses: actions/checkout@v6
+        with:
+          repository: TheRainbowPhoenix/MiscPythonExtra
+          ref: b24c94cc544de0fd67f072484d47211b93a5905c
+          persist-credentials: false
+      - name: Download Linux artifact from CI
+        uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-fxcp-headless-linux-i386
+          run-id: ${{ inputs.linux_run || '48394420220' }}
+          github-token: ${{ github.token }}
+          path: build/linux
+      - name: Download WASM artifact from CI
+        uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-webassembly-pyscript
+          run-id: ${{ inputs.wasm_run || '48394420411' }}
+          github-token: ${{ github.token }}
+          path: build/wasm
+      - name: Install Linux i386 loader
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libc6-i386
+          tar -xzf build/linux/PythonExtra-fxcp-headless-linux-i386.tar.gz -C build/linux
+          file build/linux/micropython
+          test -x build/linux/micropython
+      - name: Install Deno 2
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check report parser
+        run: python3 tools/pe-headless/test_runtime_report.py
+      - name: Capture actual downloaded Linux runtime
+        run: |
+          python3 tools/pe-headless/runtime_report.py --exe build/linux/micropython \
+            --script tools/pe-headless/fixtures/runtime_smoke.py --out build/report-linux
+          python3 tools/pe-headless/runtime_report.py --exe build/linux/micropython --no-trace \
+            --script tools/pe-headless/fixtures/runtime_smoke.py --out build/report-linux-baseline
+      - name: Capture actual downloaded WASM runtime under Node
+        run: |
+          python3 tools/pe-headless/runtime_report.py --wasm build/wasm/micropython.mjs \
+            --runtime node --script tools/pe-headless/fixtures/runtime_smoke.py --out build/report-node
+      - name: Capture actual downloaded WASM runtime under Deno
+        run: |
+          python3 tools/pe-headless/runtime_report.py --wasm build/wasm/micropython.mjs \
+            --runtime deno --script tools/pe-headless/fixtures/runtime_smoke.py --out build/report-deno
+      - name: Verify reports and capability boundaries
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ('linux', 'linux-baseline', 'node', 'deno'):
+              r = json.loads(Path('build/report-' + name + '/report.json').read_text())
+              assert r['status'] == 'ok', r
+              m = {x['phase']: x for x in r['metrics']}
+              assert m['compute']['checksum'] == 332833500, m
+              assert m['capabilities']['pointer_bytes'] == 4, m
+              assert m['capabilities']['gint'] == name.startswith('linux'), m
+              assert m['before']['heap_alloc'] >= 0 and m['after']['heap_free'] >= 0
+              g = r['graphics']
+              assert g['available'] == (name == 'linux'), g
+              if name == 'linux':
+                  assert g['completed_frames'] == 3 and g['events'] == 12, g
+                  assert g['trailing_bytes'] == 0 and g['methods']['drect']['calls'] == 3, g
+              print(name, 'PASS', m['compute'], m['before'], m['after'])
+          PY
+      - name: Upload agent evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PythonExtra-agent-runtime-evidence
+          path: build/report-*
+          if-no-files-found: warn
+          retention-days: 90
