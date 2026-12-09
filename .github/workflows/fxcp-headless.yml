@@ -358,6 +358,32 @@ jobs:
           ports/webassembly/build-pyscript/micropython.wasm
         if-no-files-found: error
         retention-days: 90
+    - name: Build native gint WASM variants
+      run: |
+        make -C ports/webassembly -j2 VARIANT=fxcp_headless
+        make -C ports/webassembly -j2 VARIANT=fxcp_headless min
+        make -C ports/webassembly -j2 VARIANT=fxcp_instrument
+        make -C ports/webassembly -j2 VARIANT=fxcp_instrument min
+    - name: Upload WASM headless
+      uses: actions/upload-artifact@v6
+      with:
+        name: PythonExtra-fxcp-headless-wasm
+        path: |
+          ports/webassembly/build-fxcp_headless/micropython.mjs
+          ports/webassembly/build-fxcp_headless/micropython.min.mjs
+          ports/webassembly/build-fxcp_headless/micropython.wasm
+        if-no-files-found: error
+        retention-days: 90
+    - name: Upload WASM instrument
+      uses: actions/upload-artifact@v6
+      with:
+        name: PythonExtra-fxcp-instrument-wasm
+        path: |
+          ports/webassembly/build-fxcp_instrument/micropython.mjs
+          ports/webassembly/build-fxcp_instrument/micropython.min.mjs
+          ports/webassembly/build-fxcp_instrument/micropython.wasm
+        if-no-files-found: error
+        retention-days: 90
     - name: Run tests
       run: source tools/ci.sh && ci_webassembly_run_tests
     - name: Print failures

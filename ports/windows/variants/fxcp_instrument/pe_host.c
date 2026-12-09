@@ -61,7 +61,7 @@ EMSCRIPTEN_KEEPALIVE int pe_wasm_configure(int capture) {
     if(!wasm_graphics || !wasm_storage || !wasm_frames) {return -2;}
     memcpy(wasm_mapping,(const void *)pe_h,PE_HEADER);
     mapping=wasm_mapping; pe_h=wasm_mapping;
-    pe_h[H_FLAGS]=0x100;
+    pe_h[H_FLAGS]=0x100 | (capture==2?0x200:0);
     return 0;
 }
 EMSCRIPTEN_KEEPALIVE int pe_wasm_finish(void) {
@@ -71,7 +71,9 @@ EMSCRIPTEN_KEEPALIVE int pe_wasm_finish(void) {
     FILE *f=fopen("/pe-screen.mmap","wb");
     if(!f || fwrite(mapping,PE_MAP_SIZE,1,f)!=1) {wasm_capture_error=1;}
     if(f && fclose(f)) {wasm_capture_error=1;}
-    if(fclose(wasm_graphics) || fclose(wasm_storage) || fclose(wasm_frames)) {wasm_capture_error=1;}
+    if(fclose(wasm_graphics)) {wasm_capture_error=1;}
+    if(fclose(wasm_storage)) {wasm_capture_error=1;}
+    if(fclose(wasm_frames)) {wasm_capture_error=1;}
     wasm_graphics=wasm_storage=wasm_frames=NULL;
     mapping=NULL; pe_h=local_header;
     return wasm_capture_error?-1:0;
@@ -162,6 +164,8 @@ MP_DEFINE_CONST_FUN_OBJ_0(pe_time_monotonic_obj,pe_time_monotonic);
 void pe_trace(unsigned kind, int value, int extra, const char *name) {
     /* Header 1024: producer, consumer, drops. 1024 x 256-byte records. */
     if(!mapping) {return;}
+    /* Graphics-only capture for high-volume deterministic render workloads. */
+    if((pe_h[H_FLAGS]&0x200) && (kind<41 || kind>55)) {return;}
     if(mp_prof_is_executing) {
         if(kind<16) {((volatile uint32_t *)((char *)mapping+1120))[kind]++;}
         return;
