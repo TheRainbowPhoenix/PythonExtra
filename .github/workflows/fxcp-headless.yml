@@ -106,13 +106,13 @@ jobs:
           python tools/pe-headless/test_instrument_usb.py
           --exe ports/windows/build-fxcp_instrument/micropython.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: PythonExtra-fxcp-instrument-win32
           path: ports/windows/build-fxcp_instrument/micropython.exe
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: PythonExtra-fxcp-headless-win32
           path: ports/windows/build-fxcp_headless/micropython.exe

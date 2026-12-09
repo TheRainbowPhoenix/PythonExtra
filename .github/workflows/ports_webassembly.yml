@@ -41,7 +41,7 @@ jobs:
         test -s ports/webassembly/build-pyscript/micropython.min.mjs
         test -s ports/webassembly/build-pyscript/micropython.wasm
     - name: Upload WebAssembly interpreter
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: PythonExtra-webassembly-pyscript
         path: |

@@ -87,7 +87,7 @@ jobs:
           tar -czf build/PythonExtra-fxcp-headless-linux-i386.tar.gz -C ports/unix/build-fxcp_headless micropython
 
       - name: Upload Linux executable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PythonExtra-fxcp-headless-linux-i386
           path: build/PythonExtra-fxcp-headless-linux-i386.tar.gz
@@ -160,7 +160,7 @@ jobs:
 
       - name: Upload raytracer performance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PythonExtra-raytracer-profile
           path: build/raytracer-profile.json
@@ -168,7 +168,7 @@ jobs:
 
       - name: Upload typing report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PythonExtra-fxcp-headless-typing
           path: build/fxcp-typing.json
@@ -176,7 +176,7 @@ jobs:
 
       - name: Upload expanded example audit
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PythonExtra-fxcp-headless-example-audit
           path: build/fxcp-headless-audit.json
@@ -184,7 +184,7 @@ jobs:
 
       - name: Upload compatibility report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PythonExtra-fxcp-headless-compatibility
           path: build/fxcp-headless-probe.json
