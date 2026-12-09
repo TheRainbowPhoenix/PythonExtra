@@ -40,6 +40,7 @@ static void service(void);
 static uint32_t wasm_mapping[PE_MAP_SIZE/4];
 static FILE *wasm_graphics, *wasm_storage, *wasm_frames;
 static unsigned wasm_frame_count, wasm_capture_error;
+static unsigned wasm_trace_count[2];
 static void wasm_drain(bool storage) {
     FILE *f=storage?wasm_storage:wasm_graphics;
     unsigned capacity=storage?512:1024, offset=storage?664000:400000;
@@ -47,7 +48,8 @@ static void wasm_drain(bool storage) {
     if(!f) {return;}
     while(ctrl[1]!=ctrl[0]) {
         unsigned i=ctrl[1]%capacity;
-        if(fwrite((char *)mapping+offset+i*256,256,1,f)!=1) {wasm_capture_error=1;}
+        if(wasm_trace_count[storage]>=524288 || fwrite((char *)mapping+offset+i*256,256,1,f)!=1) {wasm_capture_error=1;}
+        else {wasm_trace_count[storage]++;}
         ctrl[1]++;
     }
 }

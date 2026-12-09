@@ -49,9 +49,11 @@ static uint64_t pe_draw_clock(void) {
 }
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+static bool pe_wasm_capture;
 EMSCRIPTEN_KEEPALIVE int pe_wasm_configure(int capture) {
     if(pe_draw_enabled!=-1) {return -1;}
-    return capture?setenv("PE_DRAW_TRACE","/pe-graphics.draw",1):unsetenv("PE_DRAW_TRACE");
+    pe_wasm_capture=capture!=0;
+    return 0;
 }
 EMSCRIPTEN_KEEPALIVE int pe_wasm_finish(void) {
     pe_draw_flush();
@@ -62,7 +64,11 @@ EMSCRIPTEN_KEEPALIVE int pe_wasm_finish(void) {
 #endif
 static uint64_t pe_draw_begin(void) {
     if (pe_draw_enabled == -1) {
+        #ifdef __EMSCRIPTEN__
+        const char *path = pe_wasm_capture?"/pe-graphics.draw":NULL;
+        #else
         const char *path = getenv("PE_DRAW_TRACE");
+        #endif
         pe_draw_file = path && *path ? fopen(path, "wb") : NULL;
         pe_draw_enabled = pe_draw_file != NULL;
         if (pe_draw_file) {

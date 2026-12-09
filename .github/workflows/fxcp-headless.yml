@@ -641,7 +641,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: d926a1339448cc49280bc589992f9b73cb84dcd1
+          ref: ba2a50ea8b22ba047189f8db37b7163fcb9a44d3
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -688,9 +688,55 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  browser-raytracer:
+    name: Agent raytracer (Chromium)
+    needs: [wasm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: TheRainbowPhoenix/MiscPythonExtra
+          ref: ba2a50ea8b22ba047189f8db37b7163fcb9a44d3
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-fxcp-headless-wasm
+          path: build/wasm-headless
+      - uses: actions/download-artifact@v4
+        with:
+          name: PythonExtra-fxcp-instrument-wasm
+          path: build/wasm-instrument
+      - name: Install Chromium test runner
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Run both WASM artifacts in a real browser
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/pe-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8765/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node tools/pe-headless/test_browser.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-raytracer-chromium-headless
+          path: build/browser-headless
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v6
+        with:
+          name: PythonExtra-raytracer-chromium-instrument
+          path: build/browser-instrument
+          if-no-files-found: error
+          retention-days: 90
+
   raytracer-parity:
     name: Raytracer parity across six native/WASM variants
-    needs: [raytracer, agent-parity]
+    needs: [raytracer, agent-parity, browser-raytracer]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -702,10 +748,11 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          expected = ["linux-headless","linux-instrument","windows-headless","windows-instrument","node-headless","node-instrument","deno-headless","deno-instrument"]
+          expected = ["linux-headless","linux-instrument","windows-headless","windows-instrument","node-headless","node-instrument","deno-headless","deno-instrument","chromium-headless","chromium-instrument"]
           reports = {}
           for name in expected:
-              p = Path('evidence') / ('PythonExtra-raytracer-'+name) / 'raytracer/raytracer.json'
+              root = Path('evidence') / ('PythonExtra-raytracer-'+name)
+              p = root / ('raytracer.json' if name.startswith('chromium-') else 'raytracer/raytracer.json')
               r = json.loads(p.read_text())
               assert r['status']=='ok' and r['reference_frames']==18, r
               assert r['original']['calls']==r['optimized']['calls']==r['reference_calls'], r
@@ -716,7 +763,7 @@ jobs:
           assert len(expected_frames)==18
           assert all(r['original']['frame_hashes']==r['optimized']['frame_hashes']==expected_frames for r in full)
           Path('raytracer-parity.json').write_text(json.dumps({'status':'ok','compared_frames':18,'reports':reports},indent=2)+'\n')
-          print('PASS: 8 runtime/backend runs, 18 actual frames match across native and WASM instrument hosts')
+          print('PASS: 10 runtime/backend runs, 18 actual frames match across native and WASM instrument hosts')
           PY
       - uses: actions/upload-artifact@v6
         with:
@@ -735,7 +782,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: TheRainbowPhoenix/MiscPythonExtra
-          ref: d926a1339448cc49280bc589992f9b73cb84dcd1
+          ref: ba2a50ea8b22ba047189f8db37b7163fcb9a44d3
           path: misc
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -748,7 +795,7 @@ jobs:
           path: parity
       - name: Assemble six binary packages and checksum manifest
         env:
-          MISC_SHA: d926a1339448cc49280bc589992f9b73cb84dcd1
+          MISC_SHA: ba2a50ea8b22ba047189f8db37b7163fcb9a44d3
         run: |
           python3 - <<'PY'
           import hashlib, json, os, shutil, zipfile
