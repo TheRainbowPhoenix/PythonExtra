@@ -414,17 +414,17 @@ jobs:
           path: pythonextra
           persist-credentials: false
       - name: Download Linux full instrumentation artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: PythonExtra-fxcp-instrument-linux-i386
           path: build/linux-instrument
       - name: Download Linux artifact from this run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: PythonExtra-fxcp-headless-linux-i386
           path: build/linux
       - name: Download WASM artifact from this run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: PythonExtra-webassembly-pyscript
           path: build/wasm
@@ -509,12 +509,12 @@ jobs:
         with:
           python-version: '3.12'
       - name: Download Windows headless artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: PythonExtra-fxcp-headless-win32
           path: build/windows-headless
       - name: Download Windows full instrumentation artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: PythonExtra-fxcp-instrument-win32
           path: build/windows-instrument
@@ -548,11 +548,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: PythonExtra-agent-runtime-evidence
           path: build/linux
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: PythonExtra-agent-runtime-evidence-windows
           path: build/windows
@@ -650,7 +650,7 @@ jobs:
         if: matrix.runtime == 'deno'
         with:
           deno-version: v2.x
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ matrix.artifact }}
           path: build/runtime
@@ -703,11 +703,11 @@ jobs:
           repository: TheRainbowPhoenix/MiscPythonExtra
           ref: e194ebf35b95ecae0a1ca59ca55cf48551a3c099
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: PythonExtra-fxcp-headless-wasm
           path: build/wasm-headless
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: PythonExtra-fxcp-instrument-wasm
           path: build/wasm-instrument
@@ -743,7 +743,7 @@ jobs:
     needs: [raytracer, agent-parity, browser-raytracer]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: PythonExtra-raytracer-*
           path: evidence
@@ -789,11 +789,11 @@ jobs:
           ref: e194ebf35b95ecae0a1ca59ca55cf48551a3c099
           path: misc
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: PythonExtra-fxcp-*
           path: artifacts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: PythonExtra-raytracer-parity
           path: parity
